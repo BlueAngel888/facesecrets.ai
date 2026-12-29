@@ -476,10 +476,50 @@ def clear_previous_upload():
     safe_remove(uploaded_path(session.get('uploaded_file')))
     session.pop('uploaded_file', None)
 
+ANALYSIS_LOCK_SECONDS = 6 * 60
+
+def _write_marker(path, text):
+    with open(path, 'w', encoding='utf-8') as marker:
+        marker.write(text)
+    file_store.save(path)
+
+def _read_marker(path):
+    if not path or not file_store.fetch(path):
+        return None
+    try:
+        with open(path, 'r', encoding='utf-8') as marker:
+            return marker.read().strip()
+    except OSError:
+        return None
+
+def wait_for_running_analysis(filename, timeout_seconds=280):
+    """If another request is already writing this photo's report, wait for it.
+
+    A refresh of the success page while the report is being written would
+    otherwise start a second paid AI run. Returns the finished report id, or
+    None when no other run is active (or it did not finish in time).
+    """
+    base = uploaded_path(filename)
+    if not base:
+        return None
+    started = _read_marker(base + '.lock')
+    if not started or not started.isdigit() or time.time() - int(started) > ANALYSIS_LOCK_SECONDS:
+        return None
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        report_id = _read_marker(base + '.report')
+        if report_id:
+            return report_id
+        if not _read_marker(base + '.lock'):
+            return None
+        time.sleep(3)
+    return None
+
 def run_analysis(filename, language):
     filepath = uploaded_path(filename)
     if not filepath or not file_store.fetch(filepath):
         raise ValueError('Uploaded photo is no longer available. Please upload it again.')
+    _write_marker(filepath + '.lock', str(int(time.time())))
     try:
         face_data = detect_face_landmarks(filepath)
         if not face_data:
@@ -496,10 +536,13 @@ def run_analysis(filename, language):
         file_store.save(analysis_path(report_id))
         session['report_id'] = report_id
         session['analysis_complete'] = True
+        _write_marker(filepath + '.report', report_id)
     except Exception:
         # The photo stays (at most 24 hours) so the customer can retry
         # without paying again; it is deleted as soon as a report exists.
         raise
+    finally:
+        safe_remove(filepath + '.lock')
     safe_remove(filepath)
     session.pop('uploaded_file', None)
     return result
@@ -538,6 +581,9 @@ def index():
 @app.route('/api/upload', methods=['POST'])
 def upload_file():
     try:
+        # Each upload runs the photo check; keep scripted floods away.
+        if ai_request_is_limited('upload', 40, 1500, 10 * 60):
+            return jsonify({'error': 'Too many uploads. Please try again later.'}), 429
         language = request.form.get('language', 'en')
         if language not in SUPPORTED_LANGUAGES:
             language = 'en'
@@ -765,7 +811,16 @@ def success():
         uploaded_file = session.get('uploaded_file')
         if not uploaded_file:
             return redirect(url_for('index'))
-        
+
+        finished = _read_marker((uploaded_path(uploaded_file) or '') + '.report') or wait_for_running_analysis(uploaded_file)
+        cached_result = load_analysis(finished) if finished else None
+        if cached_result:
+            session['report_id'] = finished
+            session['analysis_complete'] = True
+            session.pop('uploaded_file', None)
+            return page_payload(page='success', analysis=cached_result, report_labels=report_labels(language),
+                                pdf_ready=True, translations=translations, language=language)
+
         analysis_result = run_analysis(uploaded_file, language)
         
         translations = get_translations(language)

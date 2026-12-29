@@ -268,6 +268,33 @@ class WebFlowTest(unittest.TestCase):
         with self.client.session_transaction() as session:
             self.assertTrue(session['free_analysis'])
 
+    def test_refresh_while_the_report_is_written_waits_instead_of_paying_twice(self):
+        import threading, time as _time
+        self.assertEqual(self.upload().status_code, 200)
+        with self.client.session_transaction() as session:
+            session['stripe_session_id'] = 'cs_test_3'
+            uploaded = session['uploaded_file']
+        base = face_app.uploaded_path(uploaded)
+        # Another request is already writing this report.
+        face_app._write_marker(base + '.lock', str(int(_time.time())))
+        report = openai_service.normalize_report(sample_raw(), {'symmetry_index': 91})
+        report_id = 'analysis_concurrent.pdf'
+        with open(face_app.analysis_path(report_id), 'w', encoding='utf-8') as handle:
+            json.dump(report, handle, ensure_ascii=False)
+
+        def finish():
+            _time.sleep(1)
+            face_app._write_marker(base + '.report', report_id)
+        threading.Thread(target=finish).start()
+        paid = SimpleNamespace(payment_status='paid')
+        with patch.object(face_app.stripe.checkout.Session, 'retrieve', return_value=paid), \
+             patch.object(face_app, 'analyze_face_with_ai') as ai:
+            page = self.client.get('/api/success?session_id=cs_test_3').get_json()
+        ai.assert_not_called()
+        self.assertEqual(page['page'], 'success')
+        face_app.safe_remove(base + '.lock')
+        face_app.safe_remove(base + '.report')
+
 
 if __name__ == '__main__':
     unittest.main()
