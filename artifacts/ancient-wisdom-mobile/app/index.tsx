@@ -34,6 +34,36 @@ function ReportSection({ title, value }: { title: string; value: unknown }) {
   return null;
 }
 
+type Feature = { key?: string; name?: string; observation?: string; meaning?: string; gift?: string; challenge?: string; today_step?: string; affirmation?: string };
+type Day = { day?: number; focus?: string; action?: string };
+type Area = { title?: string; insight?: string; practices?: string[] };
+
+// The schema v2 report: every face zone with its gift, challenge, step and affirmation.
+function FullReport({ analysis, t }: { analysis: Analysis; t: (key: string, fallback: string) => string }) {
+  const features = (Array.isArray(analysis.features) ? analysis.features : []) as Feature[];
+  if (!features.length) return null;
+  const archetype = (analysis.archetype || {}) as { name?: string; essence?: string };
+  const symmetry = (analysis.symmetry || {}) as { index?: number; reading?: string };
+  const areas = (Array.isArray(analysis.life_areas) ? analysis.life_areas : []) as Area[];
+  const plan = (Array.isArray(analysis.plan_7_days) ? analysis.plan_7_days : []) as Day[];
+  return <>
+    {!!archetype.name && <View style={styles.panel}><Text style={styles.eyebrow}>{t('report_archetype', 'Your archetype')}</Text><Text style={styles.heading}>{archetype.name}</Text>{!!archetype.essence && <Text style={styles.body}>{archetype.essence}</Text>}</View>}
+    {features.map((feature, index) => <View key={feature.key || index} style={styles.panel}>
+      <Text style={styles.eyebrow}>{String(index + 1).padStart(2, '0')} · {feature.name}</Text>
+      {!!feature.observation && <Text style={styles.muted}>{t('report_observed', 'What is visible')}: {feature.observation}</Text>}
+      {!!feature.meaning && <Text style={styles.body}>{feature.meaning}</Text>}
+      {!!feature.gift && <Text style={styles.body}><Text style={{ color: c.primary }}>{t('report_gift', 'Your gift')} · </Text>{feature.gift}</Text>}
+      {!!feature.challenge && <Text style={styles.body}><Text style={{ color: c.accent }}>{t('report_challenge', 'Your challenge')} · </Text>{feature.challenge}</Text>}
+      {!!feature.today_step && <Text style={styles.body}><Text style={{ color: c.primary }}>{t('report_today_step', 'Your step today')} · </Text>{feature.today_step}</Text>}
+      {!!feature.affirmation && <Text style={[styles.body, { fontStyle: 'italic', textAlign: 'center', color: c.primary }]}>“{feature.affirmation}”</Text>}
+    </View>)}
+    {(!!symmetry.reading || !!symmetry.index) && <View style={styles.panel}><Text style={styles.eyebrow}>{t('report_symmetry', 'Symmetry and balance')}</Text>{!!symmetry.index && <Text style={styles.heading}>{symmetry.index} / 100</Text>}{!!symmetry.reading && <Text style={styles.body}>{symmetry.reading}</Text>}</View>}
+    {areas.map((area, i) => <View key={`area-${i}`} style={styles.panel}><Text style={styles.eyebrow}>{area.title}</Text><Text style={styles.body}>{area.insight}</Text>{(area.practices || []).map((item, j) => <Text key={j} style={styles.body}>• {item}</Text>)}</View>)}
+    {plan.length > 0 && <View style={styles.panel}><Text style={styles.eyebrow}>{t('report_plan', 'Your 7-day plan')}</Text>{plan.map(day => <Text key={day.day} style={styles.body}><Text style={{ color: c.primary }}>{t('report_day', 'Day')} {day.day} · {day.focus} · </Text>{day.action}</Text>)}</View>}
+    {!!analysis.closing_message && <View style={styles.panel}><Text style={[styles.body, { fontStyle: 'italic' }]}>{String(analysis.closing_message)}</Text></View>}
+  </>;
+}
+
 function GoldShimmer() {
   const reduced = useReducedMotion();
   const progress = useRef(new Animated.Value(0)).current;
@@ -149,7 +179,13 @@ export default function Home() {
       await saveSession({ token: created.access_token, userId: created.rc_app_user_id, accepted });
       setToken(created.access_token); setUserId(created.rc_app_user_id);
       setStep('unlock'); setPhoto(null);
-    } catch (error) { setStep('choose'); handleError(error); }
+    } catch (error) {
+      setStep('choose');
+      // The server checks the photo before any purchase and names the problem.
+      const problem = error instanceof ApiError ? error.problem : undefined;
+      if (problem) setNotice(t(`photo_${problem}`, 'Use a clear, front-facing portrait of one person in soft light.'));
+      else handleError(error);
+    }
     finally { setBusy(false); }
   };
   const checkPromo = async () => {
@@ -269,8 +305,10 @@ export default function Home() {
       {step === 'result' && <>
         <View style={styles.sectionHead}><Text style={styles.eyebrow}>{t('complete', 'YOUR REPORT IS READY')}</Text><Text style={styles.heading}>{t('success', 'A new perspective')}</Text><Text style={styles.body}>{t('success_detail', 'Your private analysis is complete.')}</Text></View>
         <View style={styles.panel}><Text style={styles.eyebrow}>{t('summary', 'SUMMARY')}</Text><Text style={styles.body}>{String(analysis?.executive_summary || 'Your report is ready to read.')}</Text></View>
-        {analysis?.traditional_perspectives && <ReportSection title={t('lenses_title', 'FIVE PERSPECTIVES')} value={analysis.traditional_perspectives} />}
-        {analysis?.recomandari_dezvoltare && <ReportSection title={t('recommendations', 'REFLECTION PROMPTS')} value={analysis.recomandari_dezvoltare} />}
+        {analysis && Array.isArray(analysis.features) && analysis.features.length > 0 ? <FullReport analysis={analysis} t={t} /> : <>
+          {analysis?.traditional_perspectives && <ReportSection title={t('lenses_title', 'FIVE PERSPECTIVES')} value={analysis.traditional_perspectives} />}
+          {analysis?.recomandari_dezvoltare && <ReportSection title={t('recommendations', 'REFLECTION PROMPTS')} value={analysis.recomandari_dezvoltare} />}
+        </>}
         {analysis?.disclaimer && <ReportSection title={t('disclaimer', 'IMPORTANT CONTEXT')} value={analysis.disclaimer} />}
         <Action testID="share-report" title={t('download', 'Save or share your PDF')} icon="download" onPress={() => { setBusy(true); mobileApi.shareReport(token).catch(handleError).finally(() => setBusy(false)); }} disabled={busy} />
         <Action title={t('again', 'Start again')} icon="rotate-ccw" secondary onPress={startOver} />

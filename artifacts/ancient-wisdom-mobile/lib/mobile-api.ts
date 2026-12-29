@@ -5,7 +5,7 @@ import { Platform } from 'react-native';
 export type Analysis = Record<string, unknown> & { executive_summary?: string };
 export type Page = { languages: Record<string, string>; translations: Record<string, string> };
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly problem?: string) { super(message); }
 }
 
 const host = process.env.EXPO_PUBLIC_DOMAIN;
@@ -13,8 +13,8 @@ const base = host ? `https://${host}/api` : '/api';
 
 async function response<T>(res: Response): Promise<T> {
   if (res.ok) return res.json() as Promise<T>;
-  const body = await res.json().catch(() => ({})) as { error?: string };
-  throw new ApiError(body.error || `Request failed (${res.status})`, res.status);
+  const body = await res.json().catch(() => ({})) as { error?: string; problem?: string };
+  throw new ApiError(body.error || `Request failed (${res.status})`, res.status, body.problem);
 }
 
 async function authed<T>(path: string, token: string, method = 'GET', body?: FormData | object): Promise<T> {

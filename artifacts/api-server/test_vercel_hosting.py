@@ -29,10 +29,14 @@ class DurableFileStoreTest(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {'FILE_STORE': 'postgres', 'DATABASE_URL': self.database_url})
         self.env.start()
+        # Blank test images have no face; the photo check has its own tests.
+        self.photo_check = patch.object(face_app, 'photo_check_error', return_value=None)
+        self.photo_check.start()
         face_app.app.config['TESTING'] = True
         self.client = face_app.app.test_client()
 
     def tearDown(self):
+        self.photo_check.stop()
         self.env.stop()
 
     def test_upload_is_restored_after_local_temp_is_lost(self):

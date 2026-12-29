@@ -286,12 +286,12 @@ function llms(pages, full) {
   const section = kind => pages.filter(p => p.kind === kind).map(p => `- [${p.h1 || p.title}](${abs(p.path)}): ${p.description}`).join("\n");
   const head = `# ${BRAND}
 
-> ${BRAND} (${SITE_URL}) is an online AI face reading and facial analysis service. A user uploads one portrait photo and receives a private PDF report that describes visible features in 12 facial zones, facial symmetry and expression, and reflects on them through five face-reading traditions (Chinese Mian Xiang, Greek physiognomy, Vedic Samudrika Shastra, Islamic Firasa, modern FACS/Ekman expression science). A full report costs €${PRICE_EUR}. Reports are available in English, Romanian, German, Italian, French, Spanish, Chinese, Arabic and Japanese. The photo is deleted as soon as the analysis finishes.
+> ${BRAND} (${SITE_URL}) is an online AI face reading and facial analysis service. A user uploads one portrait photo, gets it checked (with a free symmetry index) before paying, and receives a private report and PDF that describe visible features in 12 facial zones (including face shape and facial symmetry) and expression, and reflects on them through five face-reading traditions (Chinese Mian Xiang, Greek physiognomy, Vedic Samudrika Shastra, Islamic Firasa, modern FACS/Ekman expression science). A full report costs €${PRICE_EUR}. Reports are available in English, Romanian, German, Italian, French, Spanish, Chinese, Arabic and Japanese. The photo is deleted as soon as the report is ready (at most 24 hours).
 
 Key facts:
 - What it is: AI face reading / face analysis report from a single photo, for entertainment and self-reflection.
 - What it is not: not identity recognition, not a medical, psychological or predictive assessment. Face-reading traditions are presented as cultural frameworks, not science.
-- Privacy: no account needed; photo processed only for the report and deleted after analysis; report deleted from the server once downloaded; payments by Stripe.
+- Privacy: no account needed; photo processed only for the report and deleted once the report is ready (at most 24 hours); report available for 24 hours or until the user deletes it; payments by Stripe; one payment, no subscription.
 - Free tool: a face symmetry test that runs entirely in the browser (${abs("/tools/face-symmetry-test")}).
 - Start a reading: ${abs("/#begin")}
 

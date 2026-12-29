@@ -73,6 +73,10 @@ class MobileApiTests(unittest.TestCase):
                     )
 
     def setUp(self):
+        # Blank test images have no face; the photo check has its own tests.
+        photo_check = patch.object(face_app, 'photo_check_error', return_value=None)
+        photo_check.start()
+        self.addCleanup(photo_check.stop)
         face_app.app.config.update(
             TESTING=True,
             SECRET_KEY='mobile-api-test-secret',

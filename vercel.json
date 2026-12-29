@@ -7,7 +7,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
-      "includeFiles": "artifacts/api-server/{*.py,sql/*.sql}",
+      "includeFiles": "artifacts/api-server/{*.py,sql/*.sql,fonts/*.ttf,models/*.onnx}",
       "excludeFiles": "{node_modules,artifacts/*/node_modules,artifacts/ancient-wisdom-mobile,artifacts/mockup-sandbox,attached_assets,screenshots,lib,scripts,.migration-backup}/**"
     }
   },

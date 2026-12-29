@@ -10,7 +10,7 @@ import re
 import subprocess
 from collections import defaultdict, deque
 from threading import Lock
-from flask import Flask, render_template, request, jsonify, send_file, redirect, session, url_for
+from flask import Flask, render_template, request, jsonify, send_file, redirect, session, url_for, g
 from werkzeug.exceptions import RequestEntityTooLarge
 import stripe
 import psycopg2
@@ -29,6 +29,9 @@ import numpy as np
 import file_store
 from openai_service import analyze_face_with_ai, translate_text
 from pdf_service import generate_analysis_pdf
+from face_metrics import measure_portrait
+from share_card import render_share_card
+from report_i18n import labels as report_labels
 from translations import get_translations, SUPPORTED_LANGUAGES
 
 # Configure logging
@@ -176,6 +179,19 @@ def safe_remove(path):
             pass
         except OSError as exc:
             logging.warning("Unable to remove temporary file: %s", exc)
+
+LOCAL_FILE_TTL_SECONDS = 24 * 60 * 60
+
+def purge_old_local_files():
+    """Remove local temp photos and reports older than 24 hours."""
+    cutoff = time.time() - LOCAL_FILE_TTL_SECONDS
+    for folder in (UPLOAD_FOLDER, REPORT_FOLDER):
+        try:
+            for entry in os.scandir(folder):
+                if entry.is_file() and entry.stat().st_mtime < cutoff:
+                    os.remove(entry.path)
+        except OSError:
+            logging.warning('Unable to purge old temporary files in %s', folder)
 
 def uploaded_path(filename):
     if not filename or filename != os.path.basename(filename):
@@ -460,10 +476,50 @@ def clear_previous_upload():
     safe_remove(uploaded_path(session.get('uploaded_file')))
     session.pop('uploaded_file', None)
 
+ANALYSIS_LOCK_SECONDS = 6 * 60
+
+def _write_marker(path, text):
+    with open(path, 'w', encoding='utf-8') as marker:
+        marker.write(text)
+    file_store.save(path)
+
+def _read_marker(path):
+    if not path or not file_store.fetch(path):
+        return None
+    try:
+        with open(path, 'r', encoding='utf-8') as marker:
+            return marker.read().strip()
+    except OSError:
+        return None
+
+def wait_for_running_analysis(filename, timeout_seconds=280):
+    """If another request is already writing this photo's report, wait for it.
+
+    A refresh of the success page while the report is being written would
+    otherwise start a second paid AI run. Returns the finished report id, or
+    None when no other run is active (or it did not finish in time).
+    """
+    base = uploaded_path(filename)
+    if not base:
+        return None
+    started = _read_marker(base + '.lock')
+    if not started or not started.isdigit() or time.time() - int(started) > ANALYSIS_LOCK_SECONDS:
+        return None
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        report_id = _read_marker(base + '.report')
+        if report_id:
+            return report_id
+        if not _read_marker(base + '.lock'):
+            return None
+        time.sleep(3)
+    return None
+
 def run_analysis(filename, language):
     filepath = uploaded_path(filename)
     if not filepath or not file_store.fetch(filepath):
         raise ValueError('Uploaded photo is no longer available. Please upload it again.')
+    _write_marker(filepath + '.lock', str(int(time.time())))
     try:
         face_data = detect_face_landmarks(filepath)
         if not face_data:
@@ -480,62 +536,35 @@ def run_analysis(filename, language):
         file_store.save(analysis_path(report_id))
         session['report_id'] = report_id
         session['analysis_complete'] = True
-        return result
+        _write_marker(filepath + '.report', report_id)
+    except Exception:
+        # The photo stays (at most 24 hours) so the customer can retry
+        # without paying again; it is deleted as soon as a report exists.
+        raise
     finally:
-        safe_remove(filepath)
-        session.pop('uploaded_file', None)
+        safe_remove(filepath + '.lock')
+    safe_remove(filepath)
+    session.pop('uploaded_file', None)
+    return result
 
 def allowed_file(filename):
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
 def detect_face_landmarks(image_path):
-    """Simple face detection using OpenCV"""
-    try:
-        # Load the image
-        image = cv2.imread(image_path)
-        if image is None:
-            return None
-        
-        # Convert to RGB
-        rgb_image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-        
-        # Load face cascade
-        try:
-            if hasattr(cv2, 'data') and hasattr(cv2.data, 'haarcascades'):
-                cascade_path = cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
-            else:
-                cascade_path = '/usr/share/opencv4/haarcascades/haarcascade_frontalface_default.xml'
-            face_cascade = cv2.CascadeClassifier(cascade_path)
-        except Exception:
-            # Alternative approach if cv2.data is not available
-            face_cascade = cv2.CascadeClassifier('/usr/share/opencv4/haarcascades/haarcascade_frontalface_default.xml')
-        
-        # Convert to grayscale for detection
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-        
-        # Detect faces
-        faces = face_cascade.detectMultiScale(gray, 1.1, 4)
-        
-        if len(faces) == 0:
-            return None
-        
-        # Get the largest face
-        largest_face = max(faces, key=lambda x: x[2] * x[3])
-        x, y, w, h = largest_face
-        
-        # Extract basic features
-        face_data = {
-            'face_detected': True,
-            'face_width': int(w),
-            'face_height': int(h),
-            'face_ratio': float(w/h),
-            'face_area_percentage': float((w*h) / (image.shape[0] * image.shape[1]) * 100)
-        }
-        
-        return face_data
-    except Exception as e:
-        logging.error(f"Face detection error: {e}")
+    """Measurements of the main face, or None when no usable face is found."""
+    data = measure_portrait(image_path)
+    if not data or not data.get('face_detected'):
         return None
+    return data
+
+def photo_check_error(image_path):
+    """Return a photo problem key ('no_face', 'blurry', ...) or None if usable."""
+    data = measure_portrait(image_path)
+    g.portrait_measurements = data
+    if not data:
+        return 'no_face'
+    check = data.get('photo_check') or {}
+    return None if check.get('ok') else (check.get('problem') or 'no_face')
 
 @app.route('/api/page')
 def index():
@@ -552,6 +581,9 @@ def index():
 @app.route('/api/upload', methods=['POST'])
 def upload_file():
     try:
+        # Each upload runs the photo check; keep scripted floods away.
+        if ai_request_is_limited('upload', 40, 1500, 10 * 60):
+            return jsonify({'error': 'Too many uploads. Please try again later.'}), 429
         language = request.form.get('language', 'en')
         if language not in SUPPORTED_LANGUAGES:
             language = 'en'
@@ -564,6 +596,7 @@ def upload_file():
             return jsonify({'error': 'No file selected'}), 400
         
         if file and allowed_file(file.filename):
+            purge_old_local_files()
             clear_previous_upload()
             # Generate unique filename
             filename = secure_filename(f"{uuid.uuid4().hex}_{file.filename}")
@@ -592,14 +625,24 @@ def upload_file():
                 os.remove(filepath)
                 return jsonify({'error': 'Invalid image file'}), 400
             
+            problem = photo_check_error(filepath)
+            if problem:
+                safe_remove(filepath)
+                return jsonify({'error': 'Photo check failed', 'problem': problem}), 422
+
             file_store.save(filepath)
             # Store file info in session for payment
             session['uploaded_file'] = filename
             session['language'] = language
             
+            # A free preview measured locally (no AI cost): it shows the
+            # customer the photo was read before they decide to pay.
+            measured = getattr(g, 'portrait_measurements', None) or {}
+            preview = {'symmetry_index': measured['symmetry_index']} if measured.get('symmetry_index') else None
             return jsonify({
                 'success': True, 
                 'filename': filename,
+                'preview': preview,
                 'message': 'Image uploaded successfully. Proceed to payment to analyze.'
             })
         
@@ -669,7 +712,13 @@ def free_analysis():
         # Consume the grant before starting the billable call so retries cannot reuse it.
         session.pop('free_analysis', None)
         session.pop('free_analysis_expires_at', None)
-        analysis_result = run_analysis(uploaded_file, language)
+        try:
+            run_analysis(uploaded_file, language)
+        except Exception:
+            # The code was not used up: the customer can retry the same photo.
+            session['free_analysis'] = True
+            session['free_analysis_expires_at'] = int(time.time()) + AI_AUTHORIZATION_TTL_SECONDS
+            raise
         session['show_download'] = True
         
         return jsonify({
@@ -680,7 +729,7 @@ def free_analysis():
     
     except Exception as e:
         logging.error(f"Free analysis error: {e}")
-        return jsonify({'error': str(e) or 'Analysis failed'}), 500
+        return jsonify({'error': 'Analysis failed', 'retry': True}), 500
 
 @app.route('/api/create-checkout-session', methods=['POST'])
 def create_checkout_session():
@@ -688,14 +737,18 @@ def create_checkout_session():
         if 'uploaded_file' not in session:
             return jsonify({'error': 'No file uploaded'}), 400
         
+        language = session.get('language', 'en')
+        product = report_labels(language)
         checkout_session = stripe.checkout.Session.create(
+            # Checkout speaks the customer's language (Stripe has no Arabic).
+            locale=language if language in STRIPE_LOCALES else 'auto',
             line_items=[
                 {
                     'price_data': {
                         'currency': 'eur',
                         'product_data': {
-                            'name': 'AI Face Analysis Report',
-                            'description': 'Complete analysis using ancient wisdom and modern AI',
+                            'name': f"FaceSecrets · {product['cover_title']}",
+                            'description': product['cover_sub'],
                         },
                         'unit_amount': 2999,  # 29.99 EUR in cents
                     },
@@ -733,7 +786,7 @@ def success():
         if not analysis_result:
             return redirect(url_for('index'))
         return page_payload(page='success', analysis=analysis_result,
-                            pdf_ready=True, free_analysis=True,
+                            pdf_ready=True, free_analysis=True, report_labels=report_labels(language),
                             translations=translations, language=language)
     
     # Handle Stripe payment success
@@ -752,23 +805,36 @@ def success():
         if session.get('analysis_complete') and session.get('report_id'):
             cached_result = load_analysis(session.get('report_id'))
             if cached_result:
-                return page_payload(page='success', analysis=cached_result,
+                return page_payload(page='success', analysis=cached_result, report_labels=report_labels(language),
                                     pdf_ready=True, translations=translations, language=language)
 
         uploaded_file = session.get('uploaded_file')
         if not uploaded_file:
             return redirect(url_for('index'))
-        
+
+        finished = _read_marker((uploaded_path(uploaded_file) or '') + '.report') or wait_for_running_analysis(uploaded_file)
+        cached_result = load_analysis(finished) if finished else None
+        if cached_result:
+            session['report_id'] = finished
+            session['analysis_complete'] = True
+            session.pop('uploaded_file', None)
+            return page_payload(page='success', analysis=cached_result, report_labels=report_labels(language),
+                                pdf_ready=True, translations=translations, language=language)
+
         analysis_result = run_analysis(uploaded_file, language)
         
         translations = get_translations(language)
-        return page_payload(page='success', analysis=analysis_result,
+        return page_payload(page='success', analysis=analysis_result, report_labels=report_labels(language),
                             pdf_ready=True, translations=translations, language=language)
     
     except Exception as e:
         logging.error(f"Analysis error: {e}")
         translations = get_translations(language)
-        return page_payload(page='error', error=str(e),
+        # The payment is verified and the photo is kept, so the same link
+        # retries the analysis at no extra cost.
+        can_retry = bool(session.get('uploaded_file')) and file_store.fetch(uploaded_path(session.get('uploaded_file')))
+        return page_payload(page='error', error=translations.get('ui_error_paid_detail') if can_retry else '',
+                            retry_url=f"/success?session_id={quote(session_id)}" if can_retry else None,
                             translations=translations, language=language)
 
 @app.route('/api/download-pdf', methods=['POST'])
@@ -779,18 +845,43 @@ def download_pdf():
     if not file_store.fetch(pdf_path):
         return jsonify({'error': 'PDF file not found'}), 404
     try:
+        # The report stays downloadable from this browser until the customer
+        # deletes it or the 24-hour storage limit removes it.
         with open(pdf_path, 'rb') as report:
             payload = report.read()
-        safe_remove(pdf_path)
-        safe_remove(analysis_path(session.get('report_id')))
-        session.clear()
-        return send_file(
+        response = send_file(
             __import__('io').BytesIO(payload), as_attachment=True,
-            download_name="face_analysis_report.pdf", mimetype='application/pdf'
+            download_name="facesecrets-report.pdf", mimetype='application/pdf'
         )
+        response.headers['Cache-Control'] = 'private, no-store'
+        return response
     except Exception as e:
         logging.error(f"Download error: {e}")
         return redirect(url_for('index'))
+
+STRIPE_LOCALES = {'en', 'ro', 'de', 'it', 'fr', 'es', 'zh', 'ja'}
+
+@app.route('/api/share-card')
+def share_card():
+    """A story-sized image of the archetype and symmetry index, without the photo."""
+    report = load_analysis(session.get('report_id'))
+    if not report or not report.get('features'):
+        return jsonify({'error': 'No report available'}), 404
+    png = render_share_card(report, session.get('language', 'en'))
+    response = send_file(__import__('io').BytesIO(png), mimetype='image/png', as_attachment=True,
+                         download_name='facesecrets-card.png')
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
+
+@app.route('/api/delete-report', methods=['POST'])
+def delete_report():
+    """Delete the report, its data and any photo of this session right away."""
+    report_id = session.get('report_id')
+    safe_remove(report_path(report_id))
+    safe_remove(analysis_path(report_id))
+    safe_remove(uploaded_path(session.get('uploaded_file')))
+    session.clear()
+    return jsonify({'success': True, 'redirect_url': '/'})
 
 @app.route('/api/cancel', methods=['GET', 'POST'])
 def cancel():
@@ -925,6 +1016,10 @@ def mobile_upload():
         uploaded.save(filepath)
         if not mobile_image_is_valid(filepath, uploaded.filename):
             return jsonify({'error': 'Invalid image file or dimensions'}), 400
+        problem = photo_check_error(filepath)
+        if problem:
+            safe_remove(filepath)
+            return jsonify({'error': 'Photo check failed', 'problem': problem}), 422
         file_store.save(filepath)
         with mobile_db() as connection:
             previous = connection.execute(
@@ -1199,7 +1294,10 @@ def mobile_analyze():
             except Exception:
                 # A process or storage failure leaves the lease reclaimable after expiry.
                 logging.error('Unable to release failed mobile analysis grant')
-        safe_remove(filepath)
+        else:
+            # Keep the portrait after a failure so the restored grant can be
+            # retried; the 24-hour session expiry still removes it.
+            safe_remove(filepath)
 
 @app.route('/api/mobile/result', methods=['GET'])
 def mobile_result():
