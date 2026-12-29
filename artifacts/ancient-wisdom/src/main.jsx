@@ -24,6 +24,32 @@ function markNotFound() {
   robots.setAttribute("content", "noindex");
 }
 
+const WAITING = {
+  en: ["Your report is being written", "This usually takes about a minute. Please keep this page open."],
+  ro: ["Raportul tău se scrie acum", "Durează de obicei cam un minut. Te rugăm să lași pagina deschisă."],
+  de: ["Dein Bericht wird geschrieben", "Das dauert meist etwa eine Minute. Bitte lass diese Seite geöffnet."],
+  fr: ["Ton rapport est en cours de rédaction", "Cela prend en général environ une minute. Garde cette page ouverte."],
+  it: ["Stiamo scrivendo il tuo report", "Di solito serve circa un minuto. Lascia aperta questa pagina."],
+  es: ["Estamos escribiendo tu informe", "Suele tardar alrededor de un minuto. Mantén esta página abierta."],
+  zh: ["正在撰写你的报告", "通常需要大约一分钟，请保持此页面打开。"],
+  ja: ["レポートを作成しています", "通常は約 1 分かかります。このページを開いたままにしてください。"],
+  ar: ["نكتب تقريرك الآن", "يستغرق ذلك عادة نحو دقيقة. يُرجى إبقاء هذه الصفحة مفتوحة."],
+};
+const STEPS = ["01", "02", "03"];
+
+function Waiting() {
+  let language = "en";
+  try { language = window.localStorage?.getItem("fs_lang") || "en"; } catch { /* private mode */ }
+  const [title, detail] = WAITING[language] || WAITING.en;
+  const [step, setStep] = useState(0);
+  useEffect(() => { const timer = setInterval(() => setStep(value => Math.min(value + 1, 2)), 18000); return () => clearInterval(timer); }, []);
+  return <div className="shell" dir={language === "ar" ? "rtl" : "ltr"}><main className="container result" aria-live="polite"><div>
+    <div className="waiting-orb" aria-hidden="true" />
+    <h1 className="serif waiting-title">{title}</h1><p>{detail}</p>
+    <div className="waiting-steps">{STEPS.map((label, index) => <span key={label} className={index <= step ? "active" : ""}>{label}</span>)}</div>
+  </div></main></div>;
+}
+
 function Bootstrap() {
   const [data, setData] = useState(null);
 
@@ -42,7 +68,10 @@ function Bootstrap() {
     if (seoHome && data) seoHome.hidden = (data.page || "home") !== "home";
   }, [data]);
 
-  return data ? <App {...data} /> : null;
+  if (data) return <App {...data} />;
+  // The success page writes the report before it answers, which takes about
+  // a minute: show that work is happening instead of a blank screen.
+  return window.location.pathname === "/success" ? <Waiting /> : null;
 }
 
 createRoot(document.getElementById("root")).render(<Bootstrap />);

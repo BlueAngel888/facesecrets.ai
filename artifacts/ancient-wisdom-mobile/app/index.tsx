@@ -149,7 +149,13 @@ export default function Home() {
       await saveSession({ token: created.access_token, userId: created.rc_app_user_id, accepted });
       setToken(created.access_token); setUserId(created.rc_app_user_id);
       setStep('unlock'); setPhoto(null);
-    } catch (error) { setStep('choose'); handleError(error); }
+    } catch (error) {
+      setStep('choose');
+      // The server checks the photo before any purchase and names the problem.
+      const problem = error instanceof ApiError ? error.problem : undefined;
+      if (problem) setNotice(t(`photo_${problem}`, 'Use a clear, front-facing portrait of one person in soft light.'));
+      else handleError(error);
+    }
     finally { setBusy(false); }
   };
   const checkPromo = async () => {

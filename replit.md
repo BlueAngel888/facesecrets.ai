@@ -25,7 +25,11 @@ Ancient Wisdom provides private portrait-reflection reports on the web and in a 
 
 Mobile session, device, and purchase-redemption tables are defined in `lib/db/src/schema/mobile.ts`. Apply development changes with `pnpm --filter @workspace/db run push`. Replit's managed PostgreSQL Publish flow syncs the development schema to production when the app is published; do not run DDL at application startup or in a deploy build command. The Flask mobile endpoint requires those tables and fails closed if they are missing. `artifacts/api-server/sql/mobile.sql` is a matching schema fixture for isolated API tests.
 
+Face report pipeline (API): `face_metrics.py` checks the photo at upload, before payment (one clear frontal face, light, sharpness) and measures symmetry and proportions with the bundled YuNet model (`models/`). `openai_service.py` writes the report with three parallel vision requests and normalizes it to schema v2 (per feature: observation, meaning, lenses, gift, challenge, today's step, affirmation). `pdf_service.py` renders the PDF with the fonts in `fonts/` (all languages, Arabic right to left); labels live in `report_i18n.py`. The web success page shows the same report (`src/Report.jsx`).
+
 ## Architecture decisions
+
+- A paid customer never loses a payment to a failed analysis: the photo is kept (24 h max) and the same success link retries for free; it is deleted as soon as the report exists. The report stays downloadable for 24 h or until the customer deletes it.
 
 - Web checkout remains Stripe; the mobile app uses RevenueCat and server-verified, single-use purchase redemption.
 - Development Test Store products cannot authorize production analyses, even though their store identifier matches native products.
