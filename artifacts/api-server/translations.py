@@ -496,6 +496,11 @@ _PREVIEW_COPY = {
 for _language, _copy in _PREVIEW_COPY.items():
     TRANSLATIONS.setdefault(_language, {}).update(_copy)
 
+# Report labels are also exposed to the mobile app as ui_report_<key>.
+from report_i18n import LABELS as _REPORT_LABELS
+for _language, _labels in _REPORT_LABELS.items():
+    TRANSLATIONS.setdefault(_language, {}).update({f'ui_report_{key}': value for key, value in _labels.items()})
+
 def get_translations(language):
     """Get a locale merged with English so missing keys always remain safe."""
     return {**TRANSLATIONS['en'], **TRANSLATIONS.get(language, {})}
