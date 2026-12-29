@@ -162,3 +162,11 @@ button { cursor: pointer; }
 @media (max-width: 680px) { .report-cards, .report-areas { grid-template-columns: 1fr; } .report-lenses div { grid-template-columns: 1fr; gap: 2px; } .report-plan li { grid-template-columns: 1fr; gap: 4px; } }
 @media print { .nav, .actions, .report-toc { display: none !important; } .shell { background: #fff; } .report p, .report li { color: #222; } }
 a.btn { text-decoration: none; }
+.photo-check { margin-top: 16px; padding: 14px 16px; border: 1px solid var(--line); color: var(--muted); font-size: 14px; display: grid; gap: 10px; }
+.photo-check.ok { border-color: rgba(127,192,177,.4); color: var(--teal); }
+.photo-check-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); margin-inline-end: 8px; animation: breathe 1.4s ease-in-out infinite; }
+.photo-check-preview { display: grid; grid-template-columns: auto auto 1fr; gap: 4px 10px; align-items: baseline; color: var(--ink); }
+.photo-check-preview > span { font-size: 46px; color: var(--gold-soft); line-height: 1; }
+.photo-check-preview small { color: var(--muted); }
+.photo-check-preview strong { display: block; font-size: 13px; color: var(--ink); }
+.photo-check-preview p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); line-height: 1.5; }

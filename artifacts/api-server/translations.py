@@ -482,6 +482,20 @@ _REPORT_FLOW_COPY = {
 for _language, _copy in _REPORT_FLOW_COPY.items():
     TRANSLATIONS.setdefault(_language, {}).update(_copy)
 
+_PREVIEW_COPY = {
+    'en': {'ui_checking_photo': 'Checking your photo…', 'ui_photo_ok': 'Photo checked: your face is clear and ready to read.', 'ui_preview_symmetry': 'Your symmetry index', 'ui_preview_more': 'Your full report explains what it means and adds balance exercises.', 'ui_share_card': 'Download share card'},
+    'ro': {'ui_checking_photo': 'Verificăm fotografia…', 'ui_photo_ok': 'Fotografie verificată: chipul tău e clar și poate fi citit.', 'ui_preview_symmetry': 'Indicele tău de simetrie', 'ui_preview_more': 'Raportul complet îți explică ce înseamnă și îți dă exerciții de echilibru.', 'ui_share_card': 'Descarcă imaginea de distribuit'},
+    'de': {'ui_checking_photo': 'Wir prüfen dein Foto…', 'ui_photo_ok': 'Foto geprüft: dein Gesicht ist klar und lesbar.', 'ui_preview_symmetry': 'Dein Symmetrie-Index', 'ui_preview_more': 'Dein vollständiger Bericht erklärt, was er bedeutet, und enthält Balance-Übungen.', 'ui_share_card': 'Teilbild herunterladen'},
+    'fr': {'ui_checking_photo': 'Vérification de ta photo…', 'ui_photo_ok': 'Photo vérifiée : ton visage est net et prêt à être lu.', 'ui_preview_symmetry': 'Ton indice de symétrie', 'ui_preview_more': 'Ton rapport complet explique ce qu’il signifie et ajoute des exercices d’équilibre.', 'ui_share_card': 'Télécharger l’image à partager'},
+    'it': {'ui_checking_photo': 'Controlliamo la tua foto…', 'ui_photo_ok': 'Foto verificata: il tuo volto è chiaro e leggibile.', 'ui_preview_symmetry': 'Il tuo indice di simmetria', 'ui_preview_more': 'Il report completo spiega che cosa significa e aggiunge esercizi di equilibrio.', 'ui_share_card': 'Scarica l’immagine da condividere'},
+    'es': {'ui_checking_photo': 'Revisando tu foto…', 'ui_photo_ok': 'Foto revisada: tu rostro se ve claro y listo para leer.', 'ui_preview_symmetry': 'Tu índice de simetría', 'ui_preview_more': 'Tu informe completo explica qué significa y añade ejercicios de equilibrio.', 'ui_share_card': 'Descargar imagen para compartir'},
+    'zh': {'ui_checking_photo': '正在检查你的照片…', 'ui_photo_ok': '照片已检查：你的面部清晰，可以解读。', 'ui_preview_symmetry': '你的对称指数', 'ui_preview_more': '完整报告会解释它的含义，并提供平衡练习。', 'ui_share_card': '下载分享图片'},
+    'ja': {'ui_checking_photo': '写真を確認しています…', 'ui_photo_ok': '写真を確認しました。顔がはっきり写っていて読み取れます。', 'ui_preview_symmetry': 'あなたの対称性指数', 'ui_preview_more': 'フルレポートでは、その意味とバランスエクササイズを紹介します。', 'ui_share_card': 'シェア画像をダウンロード'},
+    'ar': {'ui_checking_photo': 'نفحص صورتك…', 'ui_photo_ok': 'تم فحص الصورة: وجهك واضح وجاهز للقراءة.', 'ui_preview_symmetry': 'مؤشر التناظر لديك', 'ui_preview_more': 'يشرح تقريرك الكامل معناه ويضيف تمارين للتوازن.', 'ui_share_card': 'تنزيل صورة للمشاركة'},
+}
+for _language, _copy in _PREVIEW_COPY.items():
+    TRANSLATIONS.setdefault(_language, {}).update(_copy)
+
 def get_translations(language):
     """Get a locale merged with English so missing keys always remain safe."""
     return {**TRANSLATIONS['en'], **TRANSLATIONS.get(language, {})}

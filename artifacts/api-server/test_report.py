@@ -227,6 +227,47 @@ class WebFlowTest(unittest.TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertEqual(self.client.post('/api/download-pdf', headers=self.headers).status_code, 404)
 
+    def test_upload_returns_a_free_symmetry_preview(self):
+        response = self.upload()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(80 <= response.get_json()['preview']['symmetry_index'] <= 99)
+
+    def test_checkout_speaks_the_customer_language(self):
+        self.assertEqual(self.upload().status_code, 200)
+        created = SimpleNamespace(id='cs_test_2', url='https://checkout.stripe.test/x')
+        with patch.object(face_app.stripe.checkout.Session, 'create', return_value=created) as create:
+            response = self.client.post('/api/create-checkout-session', headers={**self.headers, 'Accept': 'application/json'})
+        self.assertEqual(response.get_json()['checkout_url'], created.url)
+        kwargs = create.call_args.kwargs
+        self.assertEqual(kwargs['locale'], 'ro')
+        self.assertIn('Harta chipului', kwargs['line_items'][0]['price_data']['product_data']['name'])
+        self.assertEqual(kwargs['line_items'][0]['price_data']['unit_amount'], 2999)
+
+    def test_share_card_needs_a_report_and_contains_no_photo(self):
+        self.assertEqual(self.client.get('/api/share-card').status_code, 404)
+        report = openai_service.normalize_report(sample_raw(), {'symmetry_index': 91})
+        self.assertEqual(self.upload().status_code, 200)
+        with self.client.session_transaction() as session:
+            session['free_analysis'] = True
+            session['free_analysis_expires_at'] = 9999999999
+        with patch.object(face_app, 'analyze_face_with_ai', return_value=report):
+            self.assertEqual(self.client.post('/api/free-analysis', headers=self.headers).status_code, 200)
+        card = self.client.get('/api/share-card')
+        self.assertEqual(card.status_code, 200)
+        self.assertTrue(card.data.startswith(b'\x89PNG'))
+
+    def test_failed_free_analysis_gives_the_code_back(self):
+        self.assertEqual(self.upload().status_code, 200)
+        with self.client.session_transaction() as session:
+            session['free_analysis'] = True
+            session['free_analysis_expires_at'] = 9999999999
+        with patch.object(face_app, 'analyze_face_with_ai', return_value={'error': 'Analysis failed', 'message': 'busy'}):
+            response = self.client.post('/api/free-analysis', headers=self.headers)
+        self.assertEqual(response.status_code, 500)
+        self.assertTrue(response.get_json()['retry'])
+        with self.client.session_transaction() as session:
+            self.assertTrue(session['free_analysis'])
+
 
 if __name__ == '__main__':
     unittest.main()

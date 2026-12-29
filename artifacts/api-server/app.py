@@ -10,7 +10,7 @@ import re
 import subprocess
 from collections import defaultdict, deque
 from threading import Lock
-from flask import Flask, render_template, request, jsonify, send_file, redirect, session, url_for
+from flask import Flask, render_template, request, jsonify, send_file, redirect, session, url_for, g
 from werkzeug.exceptions import RequestEntityTooLarge
 import stripe
 import psycopg2
@@ -30,6 +30,7 @@ import file_store
 from openai_service import analyze_face_with_ai, translate_text
 from pdf_service import generate_analysis_pdf
 from face_metrics import measure_portrait
+from share_card import render_share_card
 from report_i18n import labels as report_labels
 from translations import get_translations, SUPPORTED_LANGUAGES
 
@@ -516,6 +517,7 @@ def detect_face_landmarks(image_path):
 def photo_check_error(image_path):
     """Return a photo problem key ('no_face', 'blurry', ...) or None if usable."""
     data = measure_portrait(image_path)
+    g.portrait_measurements = data
     if not data:
         return 'no_face'
     check = data.get('photo_check') or {}
@@ -587,9 +589,14 @@ def upload_file():
             session['uploaded_file'] = filename
             session['language'] = language
             
+            # A free preview measured locally (no AI cost): it shows the
+            # customer the photo was read before they decide to pay.
+            measured = getattr(g, 'portrait_measurements', None) or {}
+            preview = {'symmetry_index': measured['symmetry_index']} if measured.get('symmetry_index') else None
             return jsonify({
                 'success': True, 
                 'filename': filename,
+                'preview': preview,
                 'message': 'Image uploaded successfully. Proceed to payment to analyze.'
             })
         
@@ -684,14 +691,18 @@ def create_checkout_session():
         if 'uploaded_file' not in session:
             return jsonify({'error': 'No file uploaded'}), 400
         
+        language = session.get('language', 'en')
+        product = report_labels(language)
         checkout_session = stripe.checkout.Session.create(
+            # Checkout speaks the customer's language (Stripe has no Arabic).
+            locale=language if language in STRIPE_LOCALES else 'auto',
             line_items=[
                 {
                     'price_data': {
                         'currency': 'eur',
                         'product_data': {
-                            'name': 'AI Face Analysis Report',
-                            'description': 'Complete analysis using ancient wisdom and modern AI',
+                            'name': f"FaceSecrets · {product['cover_title']}",
+                            'description': product['cover_sub'],
                         },
                         'unit_amount': 2999,  # 29.99 EUR in cents
                     },
@@ -792,6 +803,20 @@ def download_pdf():
     except Exception as e:
         logging.error(f"Download error: {e}")
         return redirect(url_for('index'))
+
+STRIPE_LOCALES = {'en', 'ro', 'de', 'it', 'fr', 'es', 'zh', 'ja'}
+
+@app.route('/api/share-card')
+def share_card():
+    """A story-sized image of the archetype and symmetry index, without the photo."""
+    report = load_analysis(session.get('report_id'))
+    if not report or not report.get('features'):
+        return jsonify({'error': 'No report available'}), 404
+    png = render_share_card(report, session.get('language', 'en'))
+    response = send_file(__import__('io').BytesIO(png), mimetype='image/png', as_attachment=True,
+                         download_name='facesecrets-card.png')
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response
 
 @app.route('/api/delete-report', methods=['POST'])
 def delete_report():
